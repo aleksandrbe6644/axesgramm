@@ -1,0 +1,61 @@
+name: Build APK
+on: workflow_dispatch
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PRIMMGRAM_ABIS: arm64-v8a
+      PRIMMGRAM_API_ID: ${{ secrets.PRIMMGRAM_API_ID }}
+      PRIMMGRAM_API_HASH: ${{ secrets.PRIMMGRAM_API_HASH }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/share/swift /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+      - name: Join parts
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9; do
+            f=$(ls primm-$i.* | head -1)
+            if [ "$(head -c 2 "$f")" = "7z" ]; then
+              7z x -y -o/tmp/p$i "$f" > /dev/null
+              cat /tmp/p$i/* >> /tmp/src.zip
+            else
+              cat "$f" >> /tmp/src.zip
+            fi
+          done
+          echo "6274f7c1bda4990c3520c9f2a9b09ca58c2b3b3a41cb8c332856fa802d5abac5  /tmp/src.zip" | sha256sum -c -
+          rm primm-*
+          unzip -q /tmp/src.zip -d /tmp/src
+          cp -a /tmp/src/PrimmGram-main/. .
+          rm -rf /tmp/src /tmp/src.zip /tmp/p?
+          chmod +x gradlew
+      - name: Libraries
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/NFT-BOBRS/PrimmGram.git /tmp/up
+          git config -f .gitmodules --get-regexp '\.path$' | while read -r key path; do
+            url=$(git config -f .gitmodules "${key%.path}.url")
+            sha=$(git -C /tmp/up ls-tree HEAD "$path" | awk '{print $3}')
+            rm -rf "$path"
+            git init -q "$path"
+            git -C "$path" fetch -q --depth=1 "$url" "$sha"
+            git -C "$path" checkout -q FETCH_HEAD
+            git -C "$path" submodule update --init --recursive --depth=1
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nasm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        run: ./gradlew --no-daemon :TMessagesProj_App:assembleAfatDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrimmGram-apk
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
